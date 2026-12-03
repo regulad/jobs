@@ -1,6 +1,9 @@
-# jobs
+# `jobs`
 
 <!-- LTeX: dictionary+=UBI -->
+<!-- LTeX: dictionary+=regubot -->
+<!-- LTeX: dictionary+=mcMMO -->
+<!-- LTeX: dictionary+=winget -->
 The jobs of Jenkins at https://ci.regulad.xyz/, other than the `regulad`
 organization folder, which builds each of regulad's repositories that has a
 `Jenkinsfile`. This repository's own `Jenkinsfile` is the seed that applies the
@@ -8,6 +11,7 @@ rest, so that folder builds it, as `regulad/jobs`.
 
 ## Layout
 
+<!-- LTeX: rules-=PUNCTUATION_PARAGRAPH_END -->
 | Path | What it holds |
 | --- | --- |
 | `jobs/<folder>.groovy` | [Job DSL](https://jenkinsci.github.io/job-dsl-plugin/) defining a folder and its jobs. Job DSL makes a Groovy class of each script, so a character a class name can't hold, such as `-`, is written `_`: `mcMMO-Dev`'s jobs are in `jobs/mcMMO_Dev.groovy` |
@@ -25,7 +29,9 @@ rest, so that folder builds it, as `regulad/jobs`.
 | `ltex-plus/ltex-ls-plus` | The same for [LTeX+ LS](https://github.com/ltex-plus/ltex-ls-plus), from [regulad's fork](https://github.com/regulad/ltex-ls-plus), as `org.bsplines:ltexls-plus`, with its Windows archives too |
 | `mcMMO-Dev/mcMMO` | Builds [mcMMO](https://github.com/mcMMO-Dev/mcMMO) from the head of its `master` branch whenever it moves, keeping each build's `mcMMO.jar` as its artifact |
 | `vadimgrn/usbip-win2` | Submits [usbip-win2](https://github.com/vadimgrn/usbip-win2)'s latest release to winget as `vadimgrn.usbip-win2`, with [Komac](https://github.com/russellbanks/Komac), as [regubot](https://github.com/regubot), regulad's machine account |
-| `z4yx/pam_rssh` | Uploads [pam_rssh](https://github.com/z4yx/pam_rssh)'s releases to Nexus's `pam-rssh-*` repositories at https://repo.regulad.xyz/; [its README](pipelines/z4yx/pam_rssh/README.md) says how to install from them |
+| `z4yx/pam_rssh` | Uploads [`pam_rssh`](https://github.com/z4yx/pam_rssh)'s releases to Nexus's `pam-rssh-*` repositories at https://repo.regulad.xyz/; [its README](pipelines/z4yx/pam_rssh/README.md) says how to install from them |
+
+<!-- LTeX: rules#=PUNCTUATION_PARAGRAPH_END -->
 
 ## How a change reaches Jenkins
 
@@ -55,7 +61,7 @@ Configuration as Code
     that needs more asks for it in homelab; a permission the App itself lacks
     is first granted to the App on GitHub. Inside the `regulad` organization
     folder, that folder's own, broader `regulad-jenkins` takes its place.
-  - `winget-token`, regubot's token for its fork of winget-pkgs.
+  - `winget-token`, regubot's token for its fork of `microsoft/winget-pkgs`.
   - `jobs-sops-age-key`, the age key that opens this repository's SOPS files.
   - `svc-patched-ci`, the Nexus user that deploys builds of other projects
     with regulad's pull requests to `maven-snapshots`, the one repository it
