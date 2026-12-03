@@ -18,7 +18,8 @@
 //   tools/createBinaryArchives.py makes them, one platform at a time: its
 //   main() would make all six, and only these two have a package here.
 // The pom runs tools/createCompletionLists.py and tools/addLtexCli.py with
-// `python`, which the podman-python agents have.
+// `python`, and createBinaryArchives.py runs jlink with --strip-debug, which
+// needs `objcopy` on Linux. The podman-python agents have both.
 //
 // Each deploy is a timestamped version of the snapshot, which a package pins;
 // the build's description names it, and its log has each file's SHA-256.

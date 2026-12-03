@@ -65,8 +65,9 @@ Configuration as Code
   has `curl`, `git`, coreutils and a JDK 21, but neither `jq` nor Python. The
   `podman-python` label starts one the same way from this repository's
   `images/podman-python`, built on that image's Red Hat UBI 9 variant, which
-  has Python 3.9 as `python3`, and adds it as `python` too. It has no OpenSSH
-  client. At most two agents run at once, across both labels.
+  has Python 3.9 as `python3`, and adds it as `python` too, with `binutils` for
+  `jlink`'s `objcopy`. It has no OpenSSH client. At most two agents run at once,
+  across both labels.
 - **Maven:** the `maven` tool, a pinned Maven release, which Jenkins installs
   on the agent of each build that names it (`tools { maven 'maven' }`).
 
