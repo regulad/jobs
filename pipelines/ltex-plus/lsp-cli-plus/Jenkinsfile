@@ -1,0 +1,132 @@
+// ltex-plus/lsp-cli-plus: lsp-cli-plus with regulad's pull requests that
+// ltex-plus hasn't merged yet, built from a combo branch of regulad's fork,
+// https://github.com/regulad/lsp-cli-plus, and deployed to Nexus's
+// maven-snapshots at repo.regulad.xyz, for regulad's builds of LTeX+.
+//
+// A combo branch is upstream's develop with each pull request's branch merged
+// in. An agent makes it outside Jenkins, since no pipeline merges refs
+// (AGENTS.md), and this builds it as it is, as upstream's CI builds a release:
+// `mvn package`, tests included. The branch's name lists the pull requests, and
+// the snapshot's version is the pom's without its pre-release label, with them
+// appended: combo/68-70-71-72 at 3.1.0-alpha deploys
+// org.bsplines:lspcli:3.1.0-pr68.pr70.pr71.pr72-SNAPSHOT, under the pom's own
+// group and artifact IDs. Its file is the archive upstream's releases carry,
+// lsp-cli-plus-<pom version>.tar.gz, which ltex-ls-plus's tools/addLtexCli.py
+// unpacks into its own.
+//
+// Each deploy is a timestamped version of the snapshot, which a package pins;
+// the build's description names it, and its log has each file's SHA-256.
+// maven-snapshots keeps every one. Maven Central is reached through Nexus's
+// proxy of it, maven-central, which keeps what each build downloads.
+//
+// svc-patched-ci, the Nexus user it deploys as, the repositories and the maven
+// tool are regulad/homelab's, in Jenkins's configuration as code and
+// ansible-generated's group_vars/nexus_servers.yml.
+//
+// Another set of pull requests is another combo branch, and a change to COMBO
+// below. Once upstream has released all of them, the job goes.
+
+// Maven's settings for this build. Maven reads the credentials from the
+// environment, which withCredentials sets only for the deploy.
+// repositoryOrigins (settings 1.3.0, Maven 3.10) binds them to Nexus: Maven
+// 3.10 sends a server's credentials only to the origins of the repositories
+// declared with its ID, and deploy-file's repository isn't one of them. Maven
+// 3.9 warns that it doesn't know the element, and goes on.
+def settings = '''<settings>
+  <mirrors>
+    <mirror>
+      <id>maven-central</id>
+      <mirrorOf>central</mirrorOf>
+      <url>https://repo.regulad.xyz/repository/maven-central/</url>
+    </mirror>
+  </mirrors>
+  <servers>
+    <server>
+      <id>maven-snapshots</id>
+      <username>${env.NEXUS_USER}</username>
+      <password>${env.NEXUS_PASSWORD}</password>
+      <repositoryOrigins>
+        <repositoryOrigin>https://repo.regulad.xyz</repositoryOrigin>
+      </repositoryOrigins>
+    </server>
+  </servers>
+</settings>
+'''
+
+pipeline {
+  agent { label 'podman' }
+  tools {
+    maven 'maven'
+  }
+  options {
+    skipDefaultCheckout()
+    disableConcurrentBuilds()
+    buildDiscarder(logRotator(numToKeepStr: '20'))
+    timeout(time: 30, unit: 'MINUTES')
+  }
+  // Each hour, so a combo branch that has moved is built within one: polling
+  // asks GitHub for the branch's head, and builds only when it has moved.
+  // jobs/ltex_plus.groovy declares it too, so that the seed keeps it: change
+  // both together.
+  triggers {
+    pollSCM('H * * * *')
+  }
+  environment {
+    COMBO = 'combo/68-70-71-72'
+    SNAPSHOTS = 'https://repo.regulad.xyz/repository/maven-snapshots/'
+  }
+  stages {
+    stage('Build') {
+      steps {
+        script {
+          // refs/heads/: a branch name with a slash in it is otherwise read as
+          // <remote>/<branch>.
+          env.COMMIT = checkout(scmGit(branches: [[name: "refs/heads/${env.COMBO}"]],
+                                       userRemoteConfigs: [[url: 'https://github.com/regulad/lsp-cli-plus.git']])).GIT_COMMIT
+          writeFile(file: "${env.WORKSPACE_TMP}/settings.xml", text: settings)
+        }
+        sh 'mvn -B -V -s "$WORKSPACE_TMP/settings.xml" package'
+      }
+    }
+    stage('Deploy') {
+      steps {
+        withCredentials([usernamePassword(credentialsId: 'svc-patched-ci',
+                                          usernameVariable: 'NEXUS_USER', passwordVariable: 'NEXUS_PASSWORD')]) {
+          sh '''
+            pom=target/maven-archiver/pom.properties
+            group=$(sed -n 's/^groupId=//p' "$pom")
+            artifact=$(sed -n 's/^artifactId=//p' "$pom")
+            release=$(sed -n 's/^version=//p' "$pom")
+            prs=$(printf '%s\\n' "${COMBO#combo/}" | sed 's/^/pr/; s/-/.pr/g')
+            version="${release%%-*}-$prs-SNAPSHOT"
+            file="target/lsp-cli-plus-$release.tar.gz"
+
+            mvn -B -s "$WORKSPACE_TMP/settings.xml" \
+              org.apache.maven.plugins:maven-deploy-plugin:3.2.0:deploy-file \
+              -Durl="$SNAPSHOTS" -DrepositoryId=maven-snapshots \
+              -DgroupId="$group" -DartifactId="$artifact" -Dversion="$version" -DgeneratePom=true \
+              -Dpackaging=tar.gz -Dfile="$file"
+
+            directory="$(printf '%s' "$group" | tr . /)/$artifact/$version"
+            metadata=$(curl -fsS "$SNAPSHOTS$directory/maven-metadata.xml")
+            timestamp=$(printf '%s\\n' "$metadata" | sed -n 's:.*<timestamp>\\(.*\\)</timestamp>.*:\\1:p')
+            number=$(printf '%s\\n' "$metadata" | sed -n 's:.*<buildNumber>\\(.*\\)</buildNumber>.*:\\1:p')
+            deployed="${version%-SNAPSHOT}-$timestamp-$number"
+            echo "Deployed $group:$artifact:$deployed:"
+            echo "  $(sha256sum "$file" | cut -d ' ' -f 1)  $SNAPSHOTS$directory/$artifact-$deployed.tar.gz"
+            printf '%s' "$deployed" > "$WORKSPACE_TMP/deployed"
+          '''
+        }
+        script {
+          def deployed = readFile("${env.WORKSPACE_TMP}/deployed")
+          currentBuild.description = "${deployed} at ${env.COMMIT.substring(0, 10)}"
+        }
+      }
+    }
+  }
+  post {
+    always {
+      junit(testResults: 'target/surefire-reports/*.xml', allowEmptyResults: true)
+    }
+  }
+}
