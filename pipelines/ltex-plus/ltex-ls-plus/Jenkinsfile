@@ -79,7 +79,7 @@ pipeline {
     pollSCM('H * * * *')
   }
   environment {
-    COMBO = 'combo/233-234'
+    COMBO = 'combo/233-234-237-238'
     SNAPSHOTS = 'https://repo.regulad.xyz/repository/maven-snapshots/'
   }
   stages {
