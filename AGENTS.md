@@ -22,6 +22,17 @@ reaches Jenkins, and how to write a pipeline that runs in its sandbox.
   repository, but its children are that repository's branches and pull
   requests, each running the same `Jenkinsfile`.
 
+## Agent images
+
+- An image that Jenkins's agents run, where no published image has what their
+  builds need, lives in `images/<label>/`, named for the agent label that runs
+  it, as `images/podman-python/` is.
+- Each has a workflow of its own, `.github/workflows/<label>.yml`, which
+  `docker/github-builder`'s `build.yml` runs. It triggers only on a push to
+  `main` that changes `images/<label>/**`, and tags the image with the commit.
+- regulad/homelab pins that tag in Jenkins's configuration, so a new image
+  reaches the agents only through a change there.
+
 ## Pipelines never merge refs
 
 - No pipeline merges refs or rebases them, however deterministic its steps. A

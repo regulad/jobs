@@ -13,6 +13,8 @@ rest, so that folder builds it, as `regulad/jobs`.
 | `jobs/<folder>.groovy` | [Job DSL](https://jenkinsci.github.io/job-dsl-plugin/) defining a folder and its jobs. Job DSL makes a Groovy class of each script, so a character a class name can't hold, such as `-`, is written `_`: `mcMMO-Dev`'s jobs are in `jobs/mcMMO_Dev.groovy` |
 | `pipelines/<folder>/<job>/Jenkinsfile` | Each pipeline job's pipeline, which the job reads from `main` at every run |
 | `Jenkinsfile` | The seed, which applies `jobs/` in `main`'s build, `regulad/jobs/main` |
+| `images/<label>/Dockerfile` | The image of Jenkins's agents with that label, which `.github/workflows/<label>.yml` publishes as `ghcr.io/regulad/jobs/<label>`, tagged with the commit, whenever `main` changes the directory |
+| `.github/dependabot.yml` | Weekly updates of each image's base and of the workflows' actions |
 | `.sops.yaml` | Encrypts files named `*.sops.<json\|yaml\|yml\|env>` with SOPS, to Parker's age key and to this repository's, which Jenkins holds as `jobs-sops-age-key` |
 | `winget.sops.yaml` | `ssh_signing_key`, the private half of `jenkins-winget`, one of regubot's SSH signing keys |
 | `.github/settings.yml` | This repository's name, description and topics, which the Settings app applies |
@@ -61,8 +63,9 @@ Configuration as Code
 - **Agents:** the `podman` label starts a container for each build, under
   rootless Podman beside the controller, from `jenkins/inbound-agent`, which
   has `curl`, `git`, coreutils and a JDK 21, but neither `jq` nor Python. The
-  `podman-python` label starts one the same way from that image's Red Hat UBI 9
-  variant, which has Python 3.9 as `python3` and as `python` too, but no OpenSSH
+  `podman-python` label starts one the same way from this repository's
+  `images/podman-python`, built on that image's Red Hat UBI 9 variant, which
+  has Python 3.9 as `python3`, and adds it as `python` too. It has no OpenSSH
   client. At most two agents run at once, across both labels.
 - **Maven:** the `maven` tool, a pinned Maven release, which Jenkins installs
   on the agent of each build that names it (`tools { maven 'maven' }`).

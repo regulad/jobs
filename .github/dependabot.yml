@@ -1,0 +1,35 @@
+# Dependabot keeps every pinned version current: each image's base in
+# images/<label>/Dockerfile, and the workflows' GitHub Actions. Each ecosystem
+# gets one PR a week grouping its minor and patch updates, and a person merges
+# it. A merged base update publishes a new image, which regulad/homelab then
+# pins.
+#
+# The cooldown holds each release back until it is two weeks old.
+version: 2
+
+updates:
+  - package-ecosystem: "docker"
+    directories: ["/images/*"]
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "05:00"
+      timezone: "America/New_York"
+    cooldown:
+      default-days: 14
+    groups:
+      docker:
+        update-types: ["minor", "patch"]
+
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "05:00"
+      timezone: "America/New_York"
+    cooldown:
+      default-days: 14
+    groups:
+      actions:
+        update-types: ["minor", "patch"]

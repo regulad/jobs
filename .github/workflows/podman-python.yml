@@ -1,0 +1,50 @@
+name: podman-python
+
+# Builds images/podman-python's image, which regulad/homelab's Jenkins runs as
+# its podman-python agents, and publishes it as
+# ghcr.io/regulad/jobs/podman-python, tagged with the commit, which homelab pins.
+# It runs only for a push to main that changes images/podman-python/.
+on:
+  push:
+    branches: ["main"]
+    paths:
+      - "images/podman-python/**"
+
+# One run at a time, and every run finishes.
+concurrency:
+  group: podman-python-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # docker/github-builder handles checkout (the commit as a BuildKit Git
+  # context, images/podman-python within it), buildx, registry login, metadata,
+  # native per-platform builds (arm64 on GitHub's arm64 runners, no QEMU),
+  # manifest-list merging, and signing. https://github.com/docker/github-builder
+  build:
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    uses: docker/github-builder/.github/workflows/build.yml@484676bccc2a2e573625b1b506d935e1224ee334 # v1.21.0
+    with:
+      output: image
+      push: true
+      context: images/podman-python
+      # The base publishes plain linux/amd64 and linux/arm64, and this image
+      # compiles nothing, so amd64 has no x86-64-v3 build.
+      platforms: linux/amd64,linux/arm64
+      # Both architectures are required for the final manifest.
+      fail-fast: true
+      cache: true
+      cache-scope: podman-python
+      cache-mode: max
+      meta-images: ghcr.io/${{ github.repository }}/podman-python
+      meta-flavor: |
+        latest=false
+      meta-tags: |
+        type=sha,format=long,prefix=
+    secrets:
+      registry-auths: |
+        - registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
