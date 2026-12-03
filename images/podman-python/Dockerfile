@@ -1,10 +1,11 @@
 # The image of Jenkins's podman-python agents, which regulad/homelab starts for
-# builds labelled podman-python: jenkins/inbound-agent's Red Hat UBI 9 variant,
+# builds labeled podman-python: jenkins/inbound-agent's Red Hat UBI 9 variant,
 # with its JDK 21, git and curl, and its base's Python 3 as python3, plus
 # python-unversioned-command from UBI 9's AppStream, so that `python` runs it
 # too, as LTeX+ LS's Maven build expects. The base has python3 alone.
 #
-# The same release as homelab's podman agents (its jenkins_agent_release).
+# The same release as homelab's podman agents run (the podman template in its
+# Jenkins host's jenkins_agent_templates).
 FROM docker.io/jenkins/inbound-agent:3395.v6e5377b_0fb_3c-5-rhel-ubi9-jdk21
 
 # As the base's own Dockerfile installs its packages (jenkinsci/docker-agent's
