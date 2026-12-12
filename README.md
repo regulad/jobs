@@ -88,3 +88,9 @@ script approvals:
 - **Keep secrets out of Groovy strings:** pass values to `sh` through `withEnv`,
   and write its script in single quotes, so that `withCredentials` values reach
   the shell as environment variables.
+
+## LLM usage
+
+<!--AI_USAGE_DISCLOSED-->
+Anthropic's Claude Code using the model Claude Opus 5.5 was used to accelerate the iteration of this
+project.
