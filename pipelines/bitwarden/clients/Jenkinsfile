@@ -1,0 +1,173 @@
+// bitwarden/clients: Bitwarden desktop's Linux packages, from the releases of
+// https://github.com/bitwarden/clients, into Nexus at repo.regulad.xyz.
+//
+// Of each desktop release, desktop-v<version>, it takes the `bit-` build, which
+// Flathub's com.bitwarden.desktop ships too:
+// - bit-Bitwarden-<version>-amd64.deb to bitwarden-clients-apt.
+// - bit-Bitwarden-<version>-x86_64.rpm to bitwarden-clients-rpm-hosted.
+// The `oss-` build's packages have the same name and version, so one repository
+// can't hold both. Releases before 2026.11.0 name their assets otherwise, and
+// are left, as are pre-releases: there is no testing channel.
+// It runs each hour. Each run uploads what Nexus lacks, by SHA-256. The build is
+// unstable while the newest release lacks either package, as after upstream
+// renames them.
+//
+// The repositories, their signing keys and svc-bitwarden-clients-ci, the Nexus
+// user this uploads as, are regulad/homelab's (ansible-generated's
+// group_vars/nexus_servers.yml).
+
+def uploads = []
+
+pipeline {
+  agent { label 'podman' }
+  options {
+    skipDefaultCheckout()
+    disableConcurrentBuilds()
+    buildDiscarder(logRotator(numToKeepStr: '100'))
+    timeout(time: 30, unit: 'MINUTES')
+  }
+  parameters {
+    booleanParam(name: 'DRY_RUN', defaultValue: false,
+                 description: 'List what would be uploaded, without uploading anything')
+  }
+  // Each hour, so a new release reaches Nexus within one; upstream sends no
+  // notice of its own. jobs/bitwarden.groovy declares it too, so that the seed
+  // keeps it: change both together.
+  triggers {
+    cron('H * * * *')
+  }
+  environment {
+    NEXUS = 'https://repo.regulad.xyz'
+  }
+  stages {
+    stage('Plan') {
+      steps {
+        script {
+          def releases
+          withCredentials([usernamePassword(credentialsId: 'regulad-jenkins',
+                                            usernameVariable: 'GITHUB_APP', passwordVariable: 'GITHUB_TOKEN')]) {
+            releases = sh(returnStdout: true, script: '''
+              curl -fsS -H "Authorization: Bearer $GITHUB_TOKEN" -H 'Accept: application/vnd.github+json' \
+                'https://api.github.com/repos/bitwarden/clients/releases?per_page=100'
+            ''')
+          }
+          def plan = planUploads(releases)
+          def present = [:]
+          withCredentials([usernamePassword(credentialsId: 'svc-bitwarden-clients-ci',
+                                            usernameVariable: 'NEXUS_USER', passwordVariable: 'NEXUS_PASSWORD')]) {
+            for (repository in plan.uploads.collect { it.repository }.unique()) {
+              present[repository] = nexusAssets(repository)
+            }
+          }
+          uploads = plan.uploads.findAll { !present[it.repository].contains(it.sha256) }
+          echo "${plan.uploads.size()} packages placed, ${uploads.size()} to upload:"
+          for (upload in uploads) {
+            echo "  ${upload.release} ${upload.file} -> ${upload.repository}"
+          }
+          if (plan.problem) {
+            unstable(plan.problem)
+          }
+        }
+      }
+    }
+    stage('Upload') {
+      when { expression { !params.DRY_RUN && uploads } }
+      steps {
+        script {
+          withCredentials([usernamePassword(credentialsId: 'svc-bitwarden-clients-ci',
+                                            usernameVariable: 'NEXUS_USER', passwordVariable: 'NEXUS_PASSWORD')]) {
+            for (upload in uploads) {
+              withEnv(["ASSET_URL=${upload.url}", "ASSET_SHA256=${upload.sha256}", "FILE=${upload.file}",
+                       "REPOSITORY=${upload.repository}", "FORMAT=${upload.format}"]) {
+                sh '''
+                  curl -fsSL -o "$FILE" "$ASSET_URL"
+                  echo "$ASSET_SHA256  $FILE" | sha256sum -c -
+                  if [ "$FORMAT" = yum ]; then
+                    curl -fsS -u "$NEXUS_USER:$NEXUS_PASSWORD" -F "yum.asset=@$FILE" \
+                      --form-string "yum.asset.filename=$FILE" \
+                      "$NEXUS/service/rest/v1/components?repository=$REPOSITORY"
+                  else
+                    curl -fsS -u "$NEXUS_USER:$NEXUS_PASSWORD" -F "apt.asset=@$FILE" \
+                      "$NEXUS/service/rest/v1/components?repository=$REPOSITORY"
+                  fi
+                  rm -f "$FILE"
+                '''
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+// The SHA-256 of each asset Nexus has in the repository, through as many pages
+// as its assets API takes.
+def nexusAssets(String repository) {
+  def assets = [] as Set
+  def token = ''
+  while (true) {
+    def page
+    withEnv(["REPOSITORY=${repository}", "TOKEN=${token}"]) {
+      page = sh(returnStdout: true, script: '''
+        curl -fsS -u "$NEXUS_USER:$NEXUS_PASSWORD" -G --data-urlencode "repository=$REPOSITORY" \
+          ${TOKEN:+--data-urlencode "continuationToken=$TOKEN"} "$NEXUS/service/rest/v1/assets"
+      ''')
+    }
+    def parsed = parseAssets(page)
+    assets.addAll(parsed.assets)
+    token = parsed.token
+    if (!token) {
+      return assets
+    }
+  }
+}
+
+// JsonSlurper's maps can't outlive a step, so each parse returns plain values.
+@NonCPS
+def parseAssets(String json) {
+  def page = new groovy.json.JsonSlurper().parseText(json)
+  def assets = []
+  for (asset in page.items) {
+    String sha256 = asset.checksum?.sha256
+    if (sha256) {
+      assets << sha256
+    }
+  }
+  return [assets: assets, token: page.continuationToken as String]
+}
+
+// Both packages of every desktop release on the first page of releases, oldest
+// first, and what is wrong with the newest one, if anything.
+@NonCPS
+def planUploads(String json) {
+  def uploads = []
+  def newest = null
+  int newestPlaced = 0
+  def releases = new groovy.json.JsonSlurper().parseText(json)
+    .findAll { !it.draft && !it.prerelease && (it.tag_name as String) ==~ /desktop-v\d+\.\d+\.\d+/ }
+    .sort { it.published_at as String }
+  for (release in releases) {
+    newest = release.tag_name as String
+    newestPlaced = 0
+    for (asset in release.assets) {
+      String name = asset.name
+      String digest = asset.digest
+      if (!(name ==~ /bit-Bitwarden-\d+\.\d+\.\d+-(amd64\.deb|x86_64\.rpm)/) || !digest?.startsWith('sha256:')) {
+        continue
+      }
+      boolean rpm = name.endsWith('.rpm')
+      uploads << [repository: rpm ? 'bitwarden-clients-rpm-hosted' : 'bitwarden-clients-apt',
+                  format: rpm ? 'yum' : 'apt', file: name, release: newest, sha256: digest.substring(7),
+                  url: asset.browser_download_url as String]
+      newestPlaced++
+    }
+  }
+  String problem = null
+  if (newest == null) {
+    problem = 'No desktop release on the first page of releases'
+  } else if (newestPlaced != 2) {
+    problem = "${newest} has ${newestPlaced} of the 2 packages, the bit- deb and RPM".toString()
+  }
+  return [uploads: uploads, problem: problem]
+}
