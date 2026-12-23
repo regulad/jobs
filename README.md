@@ -25,6 +25,7 @@ rest, so that folder builds it, as `regulad/jobs`.
 
 | Job | What it does |
 | --- | --- |
+| `FiniteSingularity/obs-composite-blur` | Uploads [Composite Blur](https://github.com/FiniteSingularity/obs-composite-blur)'s Linux package to Nexus's `obs-composite-blur-apt` at https://repo.regulad.xyz/; [its README](pipelines/FiniteSingularity/obs-composite-blur/README.md) says how to install from it |
 | `bitwarden/clients` | Uploads [Bitwarden desktop](https://github.com/bitwarden/clients)'s packages to Nexus's `bitwarden-clients-*` repositories at https://repo.regulad.xyz/; [its README](pipelines/bitwarden/clients/README.md) says how to install from them |
 | `ltex-plus/lsp-cli-plus` | Builds [lsp-cli-plus](https://github.com/ltex-plus/lsp-cli-plus) with regulad's pull requests that it hasn't merged yet, from a combo branch of [regulad's fork](https://github.com/regulad/lsp-cli-plus) whenever the branch moves, and deploys the build to Nexus's `maven-snapshots` as a snapshot of `org.bsplines:lspcli`; [its Jenkinsfile](pipelines/ltex-plus/lsp-cli-plus/Jenkinsfile) says how it is versioned |
 | `ltex-plus/ltex-ls-plus` | The same for [LTeX+ LS](https://github.com/ltex-plus/ltex-ls-plus), from [regulad's fork](https://github.com/regulad/ltex-ls-plus), as `org.bsplines:ltexls-plus`, with its Windows archives too |

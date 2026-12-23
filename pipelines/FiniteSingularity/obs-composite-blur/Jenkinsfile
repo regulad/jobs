@@ -1,0 +1,160 @@
+// FiniteSingularity/obs-composite-blur: the OBS plugin Composite Blur's Linux
+// package, from the releases of
+// https://github.com/FiniteSingularity/obs-composite-blur, into Nexus at
+// repo.regulad.xyz.
+//
+// Of each release it takes obs-composite-blur-<version>-x86_64-linux-gnu.deb to
+// obs-composite-blur-apt. The -legacy build has another package name, for an
+// older OBS, and is left, as are pre-releases: there is no testing channel.
+// It runs each hour. Each run uploads what Nexus lacks, by SHA-256. The build is
+// unstable while the newest release lacks the package, as after upstream
+// renames it.
+//
+// The repository, its signing key and svc-obs-composite-blur-ci, the Nexus user
+// this uploads as, are regulad/homelab's (ansible-generated's
+// group_vars/nexus_servers.yml).
+
+def uploads = []
+
+pipeline {
+  agent { label 'podman' }
+  options {
+    skipDefaultCheckout()
+    disableConcurrentBuilds()
+    buildDiscarder(logRotator(numToKeepStr: '100'))
+    timeout(time: 30, unit: 'MINUTES')
+  }
+  parameters {
+    booleanParam(name: 'DRY_RUN', defaultValue: false,
+                 description: 'List what would be uploaded, without uploading anything')
+  }
+  // Each hour, so a new release reaches Nexus within one; upstream sends no
+  // notice of its own. jobs/FiniteSingularity.groovy declares it too, so that
+  // the seed keeps it: change both together.
+  triggers {
+    cron('H * * * *')
+  }
+  environment {
+    NEXUS = 'https://repo.regulad.xyz'
+    REPOSITORY = 'obs-composite-blur-apt'
+  }
+  stages {
+    stage('Plan') {
+      steps {
+        script {
+          def releases
+          withCredentials([usernamePassword(credentialsId: 'regulad-jenkins',
+                                            usernameVariable: 'GITHUB_APP', passwordVariable: 'GITHUB_TOKEN')]) {
+            releases = sh(returnStdout: true, script: '''
+              curl -fsS -H "Authorization: Bearer $GITHUB_TOKEN" -H 'Accept: application/vnd.github+json' \
+                'https://api.github.com/repos/FiniteSingularity/obs-composite-blur/releases?per_page=100'
+            ''')
+          }
+          def plan = planUploads(releases)
+          def present
+          withCredentials([usernamePassword(credentialsId: 'svc-obs-composite-blur-ci',
+                                            usernameVariable: 'NEXUS_USER', passwordVariable: 'NEXUS_PASSWORD')]) {
+            present = nexusAssets()
+          }
+          uploads = plan.uploads.findAll { !present.contains(it.sha256) }
+          echo "${plan.uploads.size()} packages placed, ${uploads.size()} to upload:"
+          for (upload in uploads) {
+            echo "  ${upload.release} ${upload.file}"
+          }
+          if (plan.problem) {
+            unstable(plan.problem)
+          }
+        }
+      }
+    }
+    stage('Upload') {
+      when { expression { !params.DRY_RUN && uploads } }
+      steps {
+        script {
+          withCredentials([usernamePassword(credentialsId: 'svc-obs-composite-blur-ci',
+                                            usernameVariable: 'NEXUS_USER', passwordVariable: 'NEXUS_PASSWORD')]) {
+            for (upload in uploads) {
+              withEnv(["ASSET_URL=${upload.url}", "ASSET_SHA256=${upload.sha256}", "FILE=${upload.file}"]) {
+                sh '''
+                  curl -fsSL -o "$FILE" "$ASSET_URL"
+                  echo "$ASSET_SHA256  $FILE" | sha256sum -c -
+                  curl -fsS -u "$NEXUS_USER:$NEXUS_PASSWORD" -F "apt.asset=@$FILE" \
+                    "$NEXUS/service/rest/v1/components?repository=$REPOSITORY"
+                  rm -f "$FILE"
+                '''
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+// The SHA-256 of each asset Nexus has in the repository, through as many pages
+// as its assets API takes.
+def nexusAssets() {
+  def assets = [] as Set
+  def token = ''
+  while (true) {
+    def page
+    withEnv(["TOKEN=${token}"]) {
+      page = sh(returnStdout: true, script: '''
+        curl -fsS -u "$NEXUS_USER:$NEXUS_PASSWORD" -G --data-urlencode "repository=$REPOSITORY" \
+          ${TOKEN:+--data-urlencode "continuationToken=$TOKEN"} "$NEXUS/service/rest/v1/assets"
+      ''')
+    }
+    def parsed = parseAssets(page)
+    assets.addAll(parsed.assets)
+    token = parsed.token
+    if (!token) {
+      return assets
+    }
+  }
+}
+
+// JsonSlurper's maps can't outlive a step, so each parse returns plain values.
+@NonCPS
+def parseAssets(String json) {
+  def page = new groovy.json.JsonSlurper().parseText(json)
+  def assets = []
+  for (asset in page.items) {
+    String sha256 = asset.checksum?.sha256
+    if (sha256) {
+      assets << sha256
+    }
+  }
+  return [assets: assets, token: page.continuationToken as String]
+}
+
+// Every release's package, oldest first, and what is wrong with the newest
+// release, if anything.
+@NonCPS
+def planUploads(String json) {
+  def uploads = []
+  def newest = null
+  boolean newestPlaced = false
+  def releases = new groovy.json.JsonSlurper().parseText(json)
+    .findAll { !it.draft && !it.prerelease }
+    .sort { it.published_at as String }
+  for (release in releases) {
+    newest = release.tag_name as String
+    newestPlaced = false
+    for (asset in release.assets) {
+      String name = asset.name
+      String digest = asset.digest
+      if (!(name ==~ /obs-composite-blur-\d+\.\d+\.\d+-x86_64-linux-gnu\.deb/) || !digest?.startsWith('sha256:')) {
+        continue
+      }
+      uploads << [file: name, release: newest, sha256: digest.substring(7), url: asset.browser_download_url as String]
+      newestPlaced = true
+    }
+  }
+  String problem = null
+  if (newest == null) {
+    problem = 'No release on the first page of releases'
+  } else if (!newestPlaced) {
+    problem = "${newest} has no Linux package under the name expected".toString()
+  }
+  return [uploads: uploads, problem: problem]
+}
